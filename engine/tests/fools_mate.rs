@@ -5,10 +5,10 @@ use chess_engine::Game;
 #[test]
 fn fools_mate_ends_in_checkmate_black_wins() {
     let mut game = Game::new();
-    assert!(game.make_move(5, 1, 5, 2)); // 1. f3
-    assert!(game.make_move(4, 6, 4, 4)); // e5
-    assert!(game.make_move(6, 1, 6, 3)); // 2. g4
-    assert!(game.make_move(3, 7, 7, 3)); // Qh4#
+    assert!(game.make_move(5, 1, 5, 2, None)); // 1. f3
+    assert!(game.make_move(4, 6, 4, 4, None)); // e5
+    assert!(game.make_move(6, 1, 6, 3, None)); // 2. g4
+    assert!(game.make_move(3, 7, 7, 3, None)); // Qh4#
     assert_eq!(game.status(), "checkmate_black_wins");
 }
 
@@ -16,7 +16,7 @@ fn fools_mate_ends_in_checkmate_black_wins() {
 fn illegal_move_is_rejected() {
     let mut game = Game::new();
     // Pawn can't jump three squares.
-    assert!(!game.make_move(4, 1, 4, 5));
+    assert!(!game.make_move(4, 1, 4, 5, None));
     assert_eq!(game.status(), "in_progress");
 }
 
@@ -103,11 +103,37 @@ fn fifty_move_rule_triggers_a_draw() {
 fn threefold_repetition_is_detected() {
     let mut game = Game::new();
     for _ in 0..2 {
-        assert!(game.make_move(1, 0, 2, 2)); // Nb1-c3
-        assert!(game.make_move(1, 7, 2, 5)); // Nb8-c6
+        assert!(game.make_move(1, 0, 2, 2, None)); // Nb1-c3
+        assert!(game.make_move(1, 7, 2, 5, None)); // Nb8-c6
         assert_eq!(game.status(), "in_progress");
-        assert!(game.make_move(2, 2, 1, 0)); // Nc3-b1
-        assert!(game.make_move(2, 5, 1, 7)); // Nc6-b8
+        assert!(game.make_move(2, 2, 1, 0, None)); // Nc3-b1
+        assert!(game.make_move(2, 5, 1, 7, None)); // Nc6-b8
     }
     assert_eq!(game.status(), "draw_repetition");
 }
+
+#[test]
+fn pawn_offers_all_four_promotion_choices() {
+    let mut board = Board::empty(Color::White);
+    board.place(Pos::new(0, 6), Some(Piece { kind: PieceKind::Pawn, color: Color::White })); // a7
+    board.place(Pos::new(4, 0), Some(Piece { kind: PieceKind::King, color: Color::White }));
+    board.place(Pos::new(4, 7), Some(Piece { kind: PieceKind::King, color: Color::Black }));
+
+    let moves = board.legal_moves_from(Pos::new(0, 6));
+    let promotions: Vec<_> = moves.iter().filter(|m| m.to == Pos::new(0, 7)).collect();
+    let mut kinds: Vec<PieceKind> = promotions.iter().map(|m| m.promotion.unwrap()).collect();
+    kinds.sort_by_key(|k| format!("{k:?}"));
+    assert_eq!(
+        kinds,
+        vec![PieceKind::Bishop, PieceKind::Knight, PieceKind::Queen, PieceKind::Rook]
+    );
+
+    let knight_promo = promotions.iter().find(|m| m.promotion == Some(PieceKind::Knight)).unwrap();
+    let mut applied = board.clone();
+    applied.apply_move(knight_promo);
+    assert_eq!(
+        applied.piece_at(Pos::new(0, 7)),
+        Some(Piece { kind: PieceKind::Knight, color: Color::White })
+    );
+}
+

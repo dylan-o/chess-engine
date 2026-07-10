@@ -67,13 +67,37 @@ impl Game {
         serde_wasm_bindgen::to_value(&moves).unwrap()
     }
 
-    /// Attempts to play the move between the given squares (auto-queens on promotion).
-    /// Returns true and applies it if legal, false (no-op) otherwise.
-    pub fn make_move(&mut self, from_file: i8, from_rank: i8, to_file: i8, to_rank: i8) -> bool {
+    /// Attempts to play the move between the given squares. `promotion` names the
+    /// piece to promote to ("Queen", "Rook", "Bishop", or "Knight") and is only
+    /// consulted when the move actually lands on the back rank; it defaults to
+    /// Queen if the move is a promotion and no piece (or an unrecognized one) is
+    /// given. Returns true and applies it if legal, false (no-op) otherwise.
+    pub fn make_move(
+        &mut self,
+        from_file: i8,
+        from_rank: i8,
+        to_file: i8,
+        to_rank: i8,
+        promotion: Option<String>,
+    ) -> bool {
         let from = Pos::new(from_file, from_rank);
         let to = Pos::new(to_file, to_rank);
-        let legal = self.board.legal_moves_from(from);
-        match legal.into_iter().find(|mv| mv.to == to) {
+        let requested_kind = promotion.as_deref().and_then(parse_piece_kind);
+        let candidates: Vec<_> = self
+            .board
+            .legal_moves_from(from)
+            .into_iter()
+            .filter(|mv| mv.to == to)
+            .collect();
+
+        let chosen = if candidates.len() <= 1 {
+            candidates.into_iter().next()
+        } else {
+            let kind = requested_kind.unwrap_or(types::PieceKind::Queen);
+            candidates.into_iter().find(|mv| mv.promotion == Some(kind))
+        };
+
+        match chosen {
             Some(mv) => {
                 self.board.apply_move(&mv);
                 self.history.push(self.board.position_key());
@@ -101,6 +125,16 @@ impl Game {
     fn is_repeated_position(&self) -> bool {
         let current = self.board.position_key();
         self.history.iter().filter(|key| **key == current).count() >= 3
+    }
+}
+
+fn parse_piece_kind(s: &str) -> Option<types::PieceKind> {
+    match s {
+        "Queen" => Some(types::PieceKind::Queen),
+        "Rook" => Some(types::PieceKind::Rook),
+        "Bishop" => Some(types::PieceKind::Bishop),
+        "Knight" => Some(types::PieceKind::Knight),
+        _ => None,
     }
 }
 

@@ -305,9 +305,14 @@ impl Board {
         }
     }
 
+    const PROMOTION_KINDS: [PieceKind; 4] =
+        [PieceKind::Queen, PieceKind::Rook, PieceKind::Bishop, PieceKind::Knight];
+
     fn push_pawn_move(&self, from: Pos, to: Pos, promo_rank: i8, moves: &mut Vec<Move>) {
         if to.rank == promo_rank {
-            moves.push(Move { from, to, promotion: Some(PieceKind::Queen), is_en_passant: false, castle: None });
+            for kind in Self::PROMOTION_KINDS {
+                moves.push(Move { from, to, promotion: Some(kind), is_en_passant: false, castle: None });
+            }
         } else {
             moves.push(Move::quiet(from, to));
         }

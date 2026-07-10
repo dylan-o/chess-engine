@@ -35,3 +35,18 @@ export type GameStatus =
   | "draw_fifty_move_rule"
   | "draw_insufficient_material"
   | "draw_repetition";
+
+export type PieceSetName = "cburnett" | "merida" | "chessnut";
+
+export interface BoardTheme {
+  light: string;
+  dark: string;
+}
+
+export const PIECE_SETS: PieceSetName[] = ["cburnett", "merida", "chessnut"];
+
+export const BOARD_THEMES: Record<string, BoardTheme> = {
+  green: { light: "#eeeed2", dark: "#769656" },
+  brown: { light: "#f0d9b5", dark: "#b58863" },
+  blue: { light: "#dee3e6", dark: "#8ca2ad" },
+};

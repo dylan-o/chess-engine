@@ -1,32 +1,29 @@
-import type { GameStatus, Move, PlacedPiece, Pos } from "./chess-types";
+import type { BoardTheme, GameStatus, Move, PieceKind, PieceSetName, PlacedPiece, Pos } from "./chess-types";
 
-const FILE_A = 73;
 const SQUARE = 92;
-const RANK_1 = 715;
-const BOARD_TOP = RANK_1 - SQUARE * 7; // y of rank 8's top edge
-const PIECE_SIZE = 85;
+export const BOARD_SIZE = SQUARE * 8;
 
-const IMAGE_NAMES = [
-  "chess_board",
-  "white_pawn",
-  "white_knight",
-  "white_bishop",
-  "white_rook",
-  "white_queen",
-  "white_king",
-  "black_pawn",
-  "black_knight",
-  "black_bishop",
-  "black_rook",
-  "black_queen",
-  "black_king",
-  "selection_square",
-  "highlight_circle",
-] as const;
+const PIECE_FILE_CODE: Record<PieceKind, string> = {
+  Pawn: "P",
+  Knight: "N",
+  Bishop: "B",
+  Rook: "R",
+  Queen: "Q",
+  King: "K",
+};
+
+export function pieceImageUrl(set: PieceSetName, color: "White" | "Black", kind: PieceKind): string {
+  const colorCode = color === "White" ? "w" : "b";
+  return `/pieces/${set}/${colorCode}${PIECE_FILE_CODE[kind]}.svg`;
+}
 
 export class BoardRenderer {
   private ctx: CanvasRenderingContext2D;
-  private images = new Map<string, HTMLImageElement>();
+  private pieceCache = new Map<PieceSetName, Map<string, HTMLImageElement>>();
+
+  pieceSet: PieceSetName = "cburnett";
+  theme: BoardTheme = { light: "#f0d9b5", dark: "#b58863" };
+  flipped = false;
 
   constructor(private canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext("2d");
@@ -34,73 +31,99 @@ export class BoardRenderer {
     this.ctx = ctx;
   }
 
-  async loadImages(): Promise<void> {
-    await Promise.all(IMAGE_NAMES.map((name) => this.loadImage(name)));
+  async ensurePieceSetLoaded(set: PieceSetName): Promise<void> {
+    if (this.pieceCache.has(set)) return;
+
+    const images = new Map<string, HTMLImageElement>();
+    const colors: Array<"White" | "Black"> = ["White", "Black"];
+    const kinds = Object.keys(PIECE_FILE_CODE) as PieceKind[];
+
+    await Promise.all(
+      colors.flatMap((color) =>
+        kinds.map(
+          (kind) =>
+            new Promise<void>((resolve, reject) => {
+              const img = new Image();
+              img.onload = () => {
+                images.set(`${color}_${kind}`, img);
+                resolve();
+              };
+              img.onerror = () => reject(new Error(`Failed to load piece image: ${set}/${color}/${kind}`));
+              img.src = pieceImageUrl(set, color, kind);
+            }),
+        ),
+      ),
+    );
+
+    this.pieceCache.set(set, images);
   }
 
-  private loadImage(name: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => {
-        this.images.set(name, img);
-        resolve();
-      };
-      img.onerror = () => reject(new Error(`Failed to load image: ${name}`));
-      img.src = `/images/${name}.png`;
-    });
+  fileToX(file: number): number {
+    return SQUARE * (this.flipped ? 7 - file : file);
   }
 
-  static fileToX(file: number): number {
-    return FILE_A + SQUARE * file;
-  }
-
-  static rankToY(rank: number): number {
-    return RANK_1 - SQUARE * rank;
+  rankToY(rank: number): number {
+    return SQUARE * (this.flipped ? rank : 7 - rank);
   }
 
   /** Converts canvas pixel coordinates to a board square, or null if outside the 8x8 grid. */
-  static pixelToSquare(x: number, y: number): Pos | null {
-    const file = Math.floor((x - FILE_A) / SQUARE);
-    const rowFromTop = Math.floor((y - BOARD_TOP) / SQUARE);
-    const rank = 7 - rowFromTop;
+  pixelToSquare(x: number, y: number): Pos | null {
+    const col = Math.floor(x / SQUARE);
+    const row = Math.floor(y / SQUARE);
+    const file = this.flipped ? 7 - col : col;
+    const rank = this.flipped ? row : 7 - row;
     if (file < 0 || file > 7 || rank < 0 || rank > 7) return null;
     return { file, rank };
   }
 
-  private image(name: string): HTMLImageElement {
-    const img = this.images.get(name);
-    if (!img) throw new Error(`Image not loaded: ${name}`);
+  private pieceImage(color: "White" | "Black", kind: PieceKind): HTMLImageElement {
+    const set = this.pieceCache.get(this.pieceSet);
+    const img = set?.get(`${color}_${kind}`);
+    if (!img) throw new Error(`Piece set not loaded: ${this.pieceSet}`);
     return img;
   }
 
   draw(pieces: PlacedPiece[], selected: Pos | null, legalMoves: Move[], status: GameStatus): void {
     const ctx = this.ctx;
-    ctx.drawImage(this.image("chess_board"), 0, 0);
 
-    if (selected) {
-      ctx.drawImage(
-        this.image("selection_square"),
-        BoardRenderer.fileToX(selected.file),
-        BoardRenderer.rankToY(selected.rank),
-      );
+    for (let file = 0; file < 8; file++) {
+      for (let rank = 0; rank < 8; rank++) {
+        ctx.fillStyle = (file + rank) % 2 === 0 ? this.theme.dark : this.theme.light;
+        ctx.fillRect(this.fileToX(file), this.rankToY(rank), SQUARE, SQUARE);
+      }
     }
 
-    for (const move of legalMoves) {
-      ctx.drawImage(
-        this.image("highlight_circle"),
-        BoardRenderer.fileToX(move.to.file) + 23,
-        BoardRenderer.rankToY(move.to.rank) + 23,
-      );
+    if (selected) {
+      ctx.fillStyle = "rgba(255, 205, 0, 0.5)";
+      ctx.fillRect(this.fileToX(selected.file), this.rankToY(selected.rank), SQUARE, SQUARE);
+    }
+
+    const occupied = new Set(pieces.map((p) => `${p.pos.file},${p.pos.rank}`));
+    const targetSquares = new Set(legalMoves.map((m) => `${m.to.file},${m.to.rank}`));
+    for (const key of targetSquares) {
+      const [file, rank] = key.split(",").map(Number);
+      const cx = this.fileToX(file) + SQUARE / 2;
+      const cy = this.rankToY(rank) + SQUARE / 2;
+      ctx.fillStyle = "rgba(20, 20, 20, 0.35)";
+      ctx.beginPath();
+      if (occupied.has(key)) {
+        ctx.arc(cx, cy, SQUARE / 2 - 4, 0, Math.PI * 2);
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = "rgba(20, 20, 20, 0.35)";
+        ctx.stroke();
+      } else {
+        ctx.arc(cx, cy, SQUARE / 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     for (const { pos, piece } of pieces) {
-      const name = `${piece.color.toLowerCase()}_${piece.kind.toLowerCase()}`;
       ctx.drawImage(
-        this.image(name),
-        BoardRenderer.fileToX(pos.file),
-        BoardRenderer.rankToY(pos.rank),
-        PIECE_SIZE,
-        PIECE_SIZE,
+        this.pieceImage(piece.color, piece.kind),
+        this.fileToX(pos.file),
+        this.rankToY(pos.rank),
+        SQUARE,
+        SQUARE,
       );
     }
 
@@ -136,12 +159,12 @@ export class BoardRenderer {
     }
 
     ctx.save();
+    const cx = BOARD_SIZE / 2;
+    const cy = BOARD_SIZE / 2;
+    const w = BOARD_SIZE * 0.7;
+    const h = BOARD_SIZE * 0.27;
+    const r = 20;
     ctx.fillStyle = "rgba(0, 0, 0, 0.78)";
-    const cx = 438;
-    const cy = 438;
-    const w = 620;
-    const h = 240;
-    const r = 24;
     ctx.beginPath();
     ctx.roundRect(cx - w / 2, cy - h / 2, w, h, r);
     ctx.fill();
@@ -149,18 +172,18 @@ export class BoardRenderer {
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = "rgb(255, 205, 0)";
-    ctx.font = "bold 72px system-ui, sans-serif";
-    ctx.fillText(headline, cx, cy - 43);
+    ctx.font = "bold 60px system-ui, sans-serif";
+    ctx.fillText(headline, cx, cy - h * 0.18);
 
     ctx.fillStyle = "#fff";
-    const maxSubtextWidth = w - 60;
-    let subtextSize = 42;
+    const maxSubtextWidth = w - 50;
+    let subtextSize = 34;
     ctx.font = `${subtextSize}px system-ui, sans-serif`;
-    while (ctx.measureText(subtext).width > maxSubtextWidth && subtextSize > 22) {
+    while (ctx.measureText(subtext).width > maxSubtextWidth && subtextSize > 18) {
       subtextSize -= 2;
       ctx.font = `${subtextSize}px system-ui, sans-serif`;
     }
-    ctx.fillText(subtext, cx, cy + 32);
+    ctx.fillText(subtext, cx, cy + h * 0.24);
     ctx.restore();
   }
 }
