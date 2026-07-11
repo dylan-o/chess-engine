@@ -2,13 +2,47 @@ import init, { Game } from "./wasm/chess_engine.js";
 import { BoardRenderer, pieceImageUrl } from "./board-renderer";
 import { BOARD_THEMES, PIECE_SETS } from "./chess-types";
 import type { Color, GameStatus, Move, PieceKind, PieceSetName, PlacedPiece, Pos } from "./chess-types";
+import { fetchBookMove, uciFromMove } from "./opening-book";
 
 type GameMode = "vs-engine" | "local";
 
-const ENGINE_DEPTH = 3;
+const ENGINE_DEPTH = 4;
 
 const PIECE_SET_KEY = "chess-engine:piece-set";
 const THEME_KEY = "chess-engine:theme";
+const EVAL_BAR_KEY = "chess-engine:eval-bar";
+
+// Logistic-curve steepness (in centipawns) used to squash the raw evaluation
+// into a 0..1 "fraction of the bar White owns" -- 0 centipawns is an even 50/50
+// split, and the curve saturates gracefully rather than clipping hard at large
+// material swings.
+const EVAL_BAR_SCALE = 400;
+
+function loadPreferredEvalBarVisibility(): boolean {
+  const stored = localStorage.getItem(EVAL_BAR_KEY);
+  return stored === null ? true : stored === "shown";
+}
+
+function updateEvalBar(centipawns: number, flipped: boolean) {
+  const fill = document.getElementById("eval-bar-fill") as HTMLDivElement;
+  const label = document.getElementById("eval-bar-label")!;
+
+  const whiteFraction = 1 / (1 + Math.exp(-centipawns / EVAL_BAR_SCALE));
+  fill.style.top = "";
+  fill.style.bottom = "";
+  fill.style.height = `${whiteFraction * 100}%`;
+  // White's own portion of the bar sits on whichever side of the board White
+  // itself is on, so the bar stays visually consistent with a flipped board.
+  if (flipped) {
+    fill.style.top = "0";
+  } else {
+    fill.style.bottom = "0";
+  }
+
+  const pawns = centipawns / 100;
+  const sign = pawns > 0 ? "+" : "";
+  label.textContent = `${sign}${pawns.toFixed(1)}`;
+}
 
 function loadPreferredPieceSet(): PieceSetName {
   const stored = localStorage.getItem(PIECE_SET_KEY);
@@ -51,7 +85,13 @@ async function main() {
   const setupColorGroup = document.getElementById("setup-color-group")!;
   const startGameBtn = document.getElementById("start-game-btn") as HTMLButtonElement;
   const flipBoardBtn = document.getElementById("flip-board-btn") as HTMLButtonElement;
+  const evalBarToggle = document.getElementById("eval-bar-toggle") as HTMLInputElement;
+  const evalBarWrap = document.getElementById("eval-bar-wrap")!;
   const renderer = new BoardRenderer(canvas);
+
+  evalBarToggle.checked = loadPreferredEvalBarVisibility();
+  evalBarWrap.style.display = evalBarToggle.checked ? "flex" : "none";
+  updateEvalBar(0, false);
 
   const initialPieceSet = loadPreferredPieceSet();
   const initialThemeName = loadPreferredTheme();
@@ -92,6 +132,12 @@ async function main() {
     render();
   });
 
+  evalBarToggle.addEventListener("change", () => {
+    evalBarWrap.style.display = evalBarToggle.checked ? "flex" : "none";
+    localStorage.setItem(EVAL_BAR_KEY, evalBarToggle.checked ? "shown" : "hidden");
+    render();
+  });
+
   startGameBtn.addEventListener("click", () => {
     const mode = (document.querySelector<HTMLInputElement>('input[name="setup-mode"]:checked')?.value ??
       "vs-engine") as GameMode;
@@ -109,6 +155,7 @@ async function main() {
     let legalMoves: Move[] = [];
     let engineThinking = false;
     let awaitingPromotion = false;
+    const playedUci: string[] = [];
 
     function currentStatus(): GameStatus {
       return game.status() as GameStatus;
@@ -122,6 +169,9 @@ async function main() {
       const pieces = game.board_state() as PlacedPiece[];
       renderer.draw(pieces, selected, legalMoves, currentStatus());
       updateStatusText();
+      if (evalBarToggle.checked) {
+        updateEvalBar(game.evaluate(), renderer.flipped);
+      }
     }
 
     function updateStatusText() {
@@ -160,7 +210,15 @@ async function main() {
       // Yield a frame so "Engine is thinking..." actually paints before the
       // (synchronous, potentially slow) search call blocks the main thread.
       await new Promise((resolve) => requestAnimationFrame(resolve));
-      game.apply_best_move(ENGINE_DEPTH);
+
+      const bookMove = await fetchBookMove(playedUci);
+      if (bookMove) {
+        game.make_move(bookMove.from.file, bookMove.from.rank, bookMove.to.file, bookMove.to.rank, bookMove.promotion);
+        playedUci.push(uciFromMove(bookMove));
+      } else {
+        const played = game.apply_best_move(ENGINE_DEPTH) as Move | null;
+        if (played) playedUci.push(uciFromMove(played));
+      }
 
       engineThinking = false;
       renderGame();
@@ -196,6 +254,7 @@ async function main() {
         }
 
         game.make_move(from.file, from.rank, square.file, square.rank, promotion);
+        playedUci.push(uciFromMove({ from, to: square, promotion }));
         renderGame();
         void maybePlayEngineMove();
         return;

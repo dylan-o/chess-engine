@@ -41,9 +41,55 @@ fn engine_takes_a_free_rook_capture() {
     board.place(Pos::new(3, 3), Some(Piece { kind: PieceKind::Queen, color: Color::White })); // d4, undefended
     board.place(Pos::new(3, 7), Some(Piece { kind: PieceKind::Rook, color: Color::Black })); // d8, clear file to d4
 
-    let best = chess_engine::search::find_best_move(&board, 2).expect("a legal move should exist");
+    let best = chess_engine::search::find_best_move(&board, 2, &[]).expect("a legal move should exist");
     assert_eq!(best.from, Pos::new(3, 7));
     assert_eq!(best.to, Pos::new(3, 3));
+}
+
+#[test]
+fn quiescence_search_avoids_a_horizon_effect_blunder() {
+    let mut board = Board::empty(Color::White);
+    board.place(Pos::new(4, 0), Some(Piece { kind: PieceKind::King, color: Color::White })); // e1
+    board.place(Pos::new(3, 4), Some(Piece { kind: PieceKind::Queen, color: Color::White })); // d5
+    board.place(Pos::new(4, 7), Some(Piece { kind: PieceKind::King, color: Color::Black })); // e8
+    board.place(Pos::new(3, 5), Some(Piece { kind: PieceKind::Pawn, color: Color::Black })); // d6
+    board.place(Pos::new(2, 6), Some(Piece { kind: PieceKind::Bishop, color: Color::Black })); // c7, defends d6
+
+    // At a shallow main search depth, only quiescence search can see that
+    // capturing the pawn on d6 just hangs the queen to the bishop's recapture.
+    let best = chess_engine::search::find_best_move(&board, 1, &[]).expect("a legal move should exist");
+    assert_ne!(
+        (best.from, best.to),
+        (Pos::new(3, 4), Pos::new(3, 5)),
+        "Qxd6 hangs the queen to Bxd6; quiescence search should see the recapture and avoid it"
+    );
+}
+
+#[test]
+fn search_avoids_a_move_that_would_draw_by_repetition_while_winning() {
+    // White is completely winning (K+Q vs K). The queen has already shuffled
+    // d4-d5-d4-d5 once (so the "queen on d5, Black to move" position has already
+    // occurred twice in the real game history); playing Qd4-d5 a third time would
+    // draw by repetition. The search should see that and prefer a different move.
+    let mut board = Board::empty(Color::White);
+    board.place(Pos::new(4, 0), Some(Piece { kind: PieceKind::King, color: Color::White })); // e1
+    board.place(Pos::new(3, 3), Some(Piece { kind: PieceKind::Queen, color: Color::White })); // d4
+    board.place(Pos::new(7, 7), Some(Piece { kind: PieceKind::King, color: Color::Black })); // h8
+
+    let mut queen_on_d5 = board.clone();
+    queen_on_d5.place(Pos::new(3, 3), None);
+    queen_on_d5.place(Pos::new(3, 4), Some(Piece { kind: PieceKind::Queen, color: Color::White })); // d5
+    queen_on_d5.side_to_move = Color::Black;
+    let repeated_key = queen_on_d5.position_key();
+
+    let history = vec![repeated_key.clone(), repeated_key, board.position_key()];
+
+    let best = chess_engine::search::find_best_move(&board, 2, &history).expect("a legal move should exist");
+    assert_ne!(
+        (best.from, best.to),
+        (Pos::new(3, 3), Pos::new(3, 4)),
+        "Qd4-d5 would be the third occurrence of that position and draw; the engine should avoid it"
+    );
 }
 
 #[test]

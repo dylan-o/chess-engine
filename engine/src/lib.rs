@@ -107,10 +107,19 @@ impl Game {
         }
     }
 
+    /// Static evaluation of the current position, in centipawns from White's
+    /// perspective (positive favors White). This is the same heuristic the
+    /// engine's search uses at each leaf node, evaluated directly on the
+    /// current position -- it's instant, but (unlike a searched score) it
+    /// doesn't look ahead for tactics beyond what's already on the board.
+    pub fn evaluate(&self) -> i32 {
+        eval::evaluate(&self.board)
+    }
+
     /// Computes and plays the engine's move for the side to move at the given search
     /// depth (in ply). Returns the move played, or null if the game has already ended.
     pub fn apply_best_move(&mut self, depth: u32) -> JsValue {
-        match search::find_best_move(&self.board, depth) {
+        match search::find_best_move(&self.board, depth, &self.history) {
             Some(mv) => {
                 self.board.apply_move(&mv);
                 self.history.push(self.board.position_key());

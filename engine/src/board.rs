@@ -93,7 +93,7 @@ impl Board {
             .collect()
     }
 
-    fn king_pos(&self, color: Color) -> Option<Pos> {
+    pub(crate) fn king_pos(&self, color: Color) -> Option<Pos> {
         self.all_pieces()
             .into_iter()
             .find(|(_, p)| p.kind == PieceKind::King && p.color == color)
@@ -178,6 +178,74 @@ impl Board {
         false
     }
 
+    /// Every square the piece at `from` covers -- unlike `pseudo_moves_from`,
+    /// this includes squares occupied by the piece's own side (what it
+    /// *defends*, not just where it could legally move), and excludes pawns'
+    /// forward pushes (a pawn doesn't attack/defend the square in front of
+    /// it). Used by eval to figure out which pieces are defended and by whom.
+    pub(crate) fn attacks_from(&self, from: Pos) -> Vec<Pos> {
+        let Some(piece) = self.piece_at(from) else {
+            return Vec::new();
+        };
+        let mut squares = Vec::new();
+
+        match piece.kind {
+            PieceKind::Pawn => {
+                let dir: i8 = if piece.color == Color::White { 1 } else { -1 };
+                for df in [-1i8, 1] {
+                    let sq = from.offset(df, dir);
+                    if sq.in_bounds() {
+                        squares.push(sq);
+                    }
+                }
+            }
+            PieceKind::Knight => {
+                const OFFSETS: [(i8, i8); 8] = [
+                    (1, 2), (2, 1), (2, -1), (1, -2),
+                    (-1, -2), (-2, -1), (-2, 1), (-1, 2),
+                ];
+                for (df, dr) in OFFSETS {
+                    let sq = from.offset(df, dr);
+                    if sq.in_bounds() {
+                        squares.push(sq);
+                    }
+                }
+            }
+            PieceKind::King => {
+                for df in -1i8..=1 {
+                    for dr in -1i8..=1 {
+                        if df == 0 && dr == 0 {
+                            continue;
+                        }
+                        let sq = from.offset(df, dr);
+                        if sq.in_bounds() {
+                            squares.push(sq);
+                        }
+                    }
+                }
+            }
+            PieceKind::Bishop | PieceKind::Rook | PieceKind::Queen => {
+                let dirs: &[(i8, i8)] = match piece.kind {
+                    PieceKind::Bishop => &[(1, 1), (1, -1), (-1, 1), (-1, -1)],
+                    PieceKind::Rook => &[(1, 0), (-1, 0), (0, 1), (0, -1)],
+                    _ => &[(1, 1), (1, -1), (-1, 1), (-1, -1), (1, 0), (-1, 0), (0, 1), (0, -1)],
+                };
+                for &(df, dr) in dirs {
+                    let mut sq = from.offset(df, dr);
+                    while sq.in_bounds() {
+                        squares.push(sq);
+                        if self.piece_at(sq).is_some() {
+                            break;
+                        }
+                        sq = sq.offset(df, dr);
+                    }
+                }
+            }
+        }
+
+        squares
+    }
+
     pub fn in_check(&self, color: Color) -> bool {
         match self.king_pos(color) {
             Some(pos) => self.is_square_attacked(pos, color.opposite()),
@@ -185,8 +253,9 @@ impl Board {
         }
     }
 
-    /// Pseudo-legal moves for the piece at `from` (does not check for leaving own king in check).
-    fn pseudo_moves_from(&self, from: Pos) -> Vec<Move> {
+    /// Pseudo-legal moves (ignores whether the mover's own king ends up in
+    /// check) -- cheap enough to double as an activity/mobility count in eval.
+    pub(crate) fn pseudo_moves_from(&self, from: Pos) -> Vec<Move> {
         let piece = match self.piece_at(from) {
             Some(p) => p,
             None => return Vec::new(),
